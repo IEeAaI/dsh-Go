@@ -1,5 +1,6 @@
 name: Build APK custom
 
+# v4：产物直接推到 apk-out 分支（拆 40MB 分片），公开仓库可直接下载，不经 artifact 登录
 # 一条流水线，两级速度：
 #   ① 先出「能马上装、马上看界面」的包（命中 runtime 缓存就直接 release，否则 debug）
 #   ② 需要时才补真正的 release 包（runtime 全套 + 签名包）
@@ -15,7 +16,7 @@ permissions:
 
 concurrency:
   # v3：独立组名，不会排在旧运行后面；新推送取消旧推送（迭代时只跑最新代码）
-  group: apk-v3-${{ github.ref }}
+  group: apk-v4-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -35,6 +36,19 @@ jobs:
         run: mkdir -p /tmp/ci
 
       - uses: actions/checkout@v4
+
+      # 以后改界面：把 patch 文件传到 patches/ 目录，这里自动应用，不用再动这个 workflow
+      - name: Apply repo patches
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          found=0
+          for p in patches/*.patch; do
+            echo "--- apply $p" | tee -a /tmp/ci/patch.log
+            git apply -v --whitespace=nowarn "$p" 2>&1 | tee -a /tmp/ci/patch.log || { echo "FAILED: $p"; exit 1; }
+            found=1
+          done
+          [ "$found" = 1 ] || echo "no patches/ in repo" | tee -a /tmp/ci/patch.log
 
       - name: Fingerprint runner
         run: |
@@ -187,7 +201,7 @@ jobs:
             echo "event  = ${{ github.event_name }}"
             echo "fast   = ${FAST_MODE:-unknown}"
             echo "job    = ${{ job.status }}"
-            for f in env sdk gradle fast rt1 rt2 apk; do
+            for f in env patch sdk gradle fast rt1 rt2 apk; do
               if [ -f "/tmp/ci/$f.log" ]; then
                 echo; echo "===== $f.log (tail) ====="; tail -c 60000 "/tmp/ci/$f.log"
               fi
@@ -205,3 +219,28 @@ jobs:
           git add -f ci-logs
           git commit -q -m "ci log run ${{ github.run_id }}" || true
           git push -f origin ci-logs 2>&1 | tail -n 3 || echo "push ci-logs failed"
+
+      # APK 推到 apk-out 分支：公开仓库，raw 直接下，不用 artifact 登录；>40MB 拆片
+      - name: Publish APK to branch
+        if: always()
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          apks=(app/build/app/outputs/flutter-apk/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then echo "no apk to publish"; exit 0; fi
+          git config user.name "ci"; git config user.email "ci@localhost"
+          git checkout -B apk-out >/dev/null 2>&1 || true
+          rm -rf apk-out; mkdir -p apk-out
+          for f in "${apks[@]}"; do
+            n=$(basename "$f")
+            if [ "$(stat -c %s "$f")" -gt 41943040 ]; then
+              split -b 40m -d -a 2 "$f" "apk-out/$n.part"
+            else
+              cp "$f" "apk-out/$n"
+            fi
+            echo "$n $(stat -c %s "$f") bytes" > "apk-out/manifest-$n.txt"
+          done
+          ls -la apk-out | head -20
+          git add -f apk-out
+          git commit -q -m "apk run ${{ github.run_id }} (${FAST_MODE:-unknown})" || true
+          git push -f origin apk-out 2>&1 | tail -n 3 || echo "push apk-out failed"
