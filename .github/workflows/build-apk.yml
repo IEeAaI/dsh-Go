@@ -1,5 +1,6 @@
 name: Build APK custom
 
+# v7：缓存只留 assets/runtime + jniLibs + tawcroot（仓库配额 10GB 已用 7.9GB，整份 out 塞不下）
 # v6：发布用孤儿分支（日志/包不再带整份仓库，拉取快 10 倍）+ 缓存排除 debug 符号
 # v5：固定签名密钥（ci/ygtool.keystore），任何两次构建都能互相覆盖安装
 # v4：产物直接推到 apk-out 分支（拆 40MB 分片），公开仓库可直接下载，不经 artifact 登录
@@ -18,7 +19,7 @@ permissions:
 
 concurrency:
   # v3：独立组名，不会排在旧运行后面；新推送取消旧推送（迭代时只跑最新代码）
-  group: apk-v6-${{ github.ref }}
+  group: apk-v7-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -81,9 +82,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            runtime/out
+            runtime/out/arm64-v8a/assets/runtime
+            runtime/out/arm64-v8a/jniLibs
             runtime/out-tawcroot
-            !runtime/out/*/debug
           key: runtime-${{ hashFiles('runtime/**') }}-${{ hashFiles('tooling/check_runtime_bundle.py') }}
           restore-keys: |
             runtime-
