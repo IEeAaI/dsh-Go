@@ -1,5 +1,6 @@
 name: Build APK custom
 
+# v6：发布用孤儿分支（日志/包不再带整份仓库，拉取快 10 倍）+ 缓存排除 debug 符号
 # v5：固定签名密钥（ci/ygtool.keystore），任何两次构建都能互相覆盖安装
 # v4：产物直接推到 apk-out 分支（拆 40MB 分片），公开仓库可直接下载，不经 artifact 登录
 # 一条流水线，两级速度：
@@ -17,7 +18,7 @@ permissions:
 
 concurrency:
   # v3：独立组名，不会排在旧运行后面；新推送取消旧推送（迭代时只跑最新代码）
-  group: apk-v5-${{ github.ref }}
+  group: apk-v6-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -82,6 +83,7 @@ jobs:
           path: |
             runtime/out
             runtime/out-tawcroot
+            !runtime/out/*/debug
           key: runtime-${{ hashFiles('runtime/**') }}-${{ hashFiles('tooling/check_runtime_bundle.py') }}
           restore-keys: |
             runtime-
@@ -225,13 +227,15 @@ jobs:
           echo "LOG_URL=$url"
           echo "- dpaste: $url" >> "$GITHUB_STEP_SUMMARY"
           echo "- raw: https://raw.githubusercontent.com/${{ github.repository }}/ci-logs/ci-logs/run-${{ github.run_id }}.log" >> "$GITHUB_STEP_SUMMARY"
-          mkdir -p ci-logs
-          cp "$LOG" "ci-logs/run-${{ github.run_id }}.log"
+          # 孤儿分支：提交里只有日志，不带整份仓库
           git config user.name "ci"; git config user.email "ci@localhost"
-          git checkout -B ci-logs >/dev/null 2>&1 || true
+          git checkout -q --orphan ci-logs-tmp 2>/dev/null || git checkout -q -B ci-logs-tmp
+          git rm -rq --cached . >/dev/null 2>&1 || true
+          rm -rf ci-logs; mkdir -p ci-logs
+          cp "$LOG" "ci-logs/run-${{ github.run_id }}.log"
           git add -f ci-logs
           git commit -q -m "ci log run ${{ github.run_id }}" || true
-          git push -f origin ci-logs 2>&1 | tail -n 3 || echo "push ci-logs failed"
+          git push -f origin HEAD:ci-logs 2>&1 | tail -n 3 || echo "push ci-logs failed"
 
       # APK 推到 apk-out 分支：公开仓库，raw 直接下，不用 artifact 登录；>40MB 拆片
       - name: Publish APK to branch
@@ -243,7 +247,8 @@ jobs:
           apks=(app/build/app/outputs/flutter-apk/*.apk)
           if [ ${#apks[@]} -eq 0 ]; then echo "no apk to publish"; exit 0; fi
           git config user.name "ci"; git config user.email "ci@localhost"
-          git checkout -B apk-out >/dev/null 2>&1 || true
+          git checkout -q --orphan apk-out-tmp 2>/dev/null || git checkout -q -B apk-out-tmp
+          git rm -rq --cached . >/dev/null 2>&1 || true
           rm -rf apk-out; mkdir -p apk-out
           for f in "${apks[@]}"; do
             n=$(basename "$f")
@@ -257,4 +262,4 @@ jobs:
           ls -la apk-out | head -20
           git add -f apk-out
           git commit -q -m "apk run ${{ github.run_id }} (${FAST_MODE:-unknown})" || true
-          git push -f origin apk-out 2>&1 | tail -n 3 || echo "push apk-out failed"
+          git push -f origin HEAD:apk-out 2>&1 | tail -n 3 || echo "push apk-out failed"
