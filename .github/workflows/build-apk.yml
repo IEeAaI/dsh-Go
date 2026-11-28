@@ -1,5 +1,6 @@
 name: Build APK custom
 
+# v5：固定签名密钥（ci/ygtool.keystore），任何两次构建都能互相覆盖安装
 # v4：产物直接推到 apk-out 分支（拆 40MB 分片），公开仓库可直接下载，不经 artifact 登录
 # 一条流水线，两级速度：
 #   ① 先出「能马上装、马上看界面」的包（命中 runtime 缓存就直接 release，否则 debug）
@@ -16,7 +17,7 @@ permissions:
 
 concurrency:
   # v3：独立组名，不会排在旧运行后面；新推送取消旧推送（迭代时只跑最新代码）
-  group: apk-v4-${{ github.ref }}
+  group: apk-v5-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -118,6 +119,17 @@ jobs:
           flutter config --no-analytics --android-sdk "$ANDROID_HOME" --jdk-dir "$JAVA_HOME" >/dev/null 2>&1 || true
           flutter precache --android 2>&1 | tail -n 3 | tee -a /tmp/ci/sdk.log
 
+      # 固定签名：否则每次 runner 重新生成 debug keystore，装第二次就报"签名不同"
+      - name: Signing key
+        run: |
+          if [ -f ci/ygtool.keystore ]; then
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$GITHUB_WORKSPACE/ci/ygtool.keystore" ygtool123 ygtool ygtool123 > app/android/key.properties
+            echo "signing: ci/ygtool.keystore"
+          else
+            echo "WARNING: no ci/ygtool.keystore; each run gets a throwaway debug key (signatures will differ)"
+          fi
+
       - name: Gradle distribution -> official
         run: |
           set -o pipefail
@@ -192,6 +204,7 @@ jobs:
 
       - name: Publish logs
         if: always()
+        continue-on-error: true
         run: |
           set -uo pipefail
           LOG="/tmp/ci/run-${{ github.run_id }}.log"
@@ -208,7 +221,7 @@ jobs:
             done
           } > "$LOG" 2>&1
           echo "log bytes: $(wc -c < "$LOG")"
-          url=$(curl -s -m 90 -F "content=<$LOG" -F "format=text" -F "expires=1209600" https://dpaste.org/api/ | tr -d '"' | head -n1 || true)
+          url=$(curl -s -m 90 -F "content=<$LOG" -F "format=text" -F "expires=604800" https://dpaste.org/api/ | tr -d '"' | head -n1 || true)
           echo "LOG_URL=$url"
           echo "- dpaste: $url" >> "$GITHUB_STEP_SUMMARY"
           echo "- raw: https://raw.githubusercontent.com/${{ github.repository }}/ci-logs/ci-logs/run-${{ github.run_id }}.log" >> "$GITHUB_STEP_SUMMARY"
@@ -223,6 +236,7 @@ jobs:
       # APK 推到 apk-out 分支：公开仓库，raw 直接下，不用 artifact 登录；>40MB 拆片
       - name: Publish APK to branch
         if: always()
+        continue-on-error: true
         run: |
           set -uo pipefail
           shopt -s nullglob
