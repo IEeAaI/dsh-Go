@@ -19,11 +19,32 @@ jobs:
         with:
           flutter-version: '3.47.7'
           channel: stable
-      - name: Build runtime arm64
+      - name: Build runtime arm64-v8a
         run: |
+          set -o pipefail
           sudo apt-get update
-          sudo apt-get install -y xz-utils rsync
-          runtime/build-runtime.sh arm64
+          sudo apt-get install -y xz-utils rsync unzip zip curl
+          sed -i 's#^UBUNTU_MIRROR=.*#UBUNTU_MIRROR="${UBUNTU_MIRROR_OVERRIDE:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release}"#' runtime/build-runtime.sh
+          sed -i 's#^NODE_MIRROR=.*#NODE_MIRROR="${NODE_MIRROR_OVERRIDE:-https://npmmirror.com/mirrors/node}"#' runtime/build-runtime.sh
+          sed -i 's#^PBS_MIRROR=.*#PBS_MIRROR="${PBS_MIRROR_OVERRIDE:-https://registry.npmmirror.com/-/binary/python-build-standalone}"#' runtime/build-runtime.sh
+          ok=0
+          for attempt in 1 2; do
+            if [ "$attempt" = "2" ]; then
+              export UBUNTU_MIRROR_OVERRIDE="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+              export NODE_MIRROR_OVERRIDE="https://nodejs.org/dist"
+              export PBS_MIRROR_OVERRIDE="https://github.com/astral-sh/python-build-standalone/releases/download"
+            fi
+            if runtime/build-runtime.sh arm64-v8a 2>&1 | tee "/tmp/rt$attempt.log"; then ok=1; break; fi
+          done
+          if [ "$ok" != "1" ]; then
+            {
+              echo "### runtime build failed"
+              echo '```'
+              tail -c 3000 /tmp/rt2.log /tmp/rt1.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - name: Build APK
         run: |
           chmod +x tooling/*.sh
