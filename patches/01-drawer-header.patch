@@ -1,0 +1,41 @@
+diff --git a/app/lib/ui/chat/chat_header.dart b/app/lib/ui/chat/chat_header.dart
+index 932c1c9..8787f42 100644
+--- a/app/lib/ui/chat/chat_header.dart
++++ b/app/lib/ui/chat/chat_header.dart
+@@ -90,7 +90,7 @@ class ChatHeader extends ConsumerStatefulWidget {
+   final ValueListenable<double>? scrolledUnder;
+ 
+   /// 顶栏的高度(不含状态栏),与二级页面的返回键栏一致。列表顶部留白按它算。
+-  static const barHeight = 56.0;
++  static const barHeight = 52.0;
+ 
+   /// The title pill: 44 like the keys beside it, taller when large text
+   /// needs it for the title and the status line.
+diff --git a/app/lib/ui/shell/sessions_drawer.dart b/app/lib/ui/shell/sessions_drawer.dart
+index 45e0bf0..7c491b3 100644
+--- a/app/lib/ui/shell/sessions_drawer.dart
++++ b/app/lib/ui/shell/sessions_drawer.dart
+@@ -27,8 +27,6 @@ import '../../state/read_list_identity.dart';
+ import '../../state/workspaces_state.dart';
+ import '../bots/bots_page.dart' show BotsPage, UnreadBadge;
+ import '../chat/media/media_format.dart' show chatTitleShown;
+-import '../companion/companion_drawer_row.dart';
+-import '../companion/companion_page.dart';
+ import '../common/app_sheet.dart';
+ import '../common/empty_view.dart';
+ import '../common/pressable.dart';
+@@ -197,14 +195,6 @@ class SessionsDrawer extends ConsumerWidget {
+         onClose: onClose,
+         trailing: switcher ? null : _ViewOptionsKey(onClose: onClose, besideSearch: true),
+       ),
+-      // 伙伴小屋 has a fixed place here, whatever list or host is showing.
+-      CompanionDrawerRow(
+-        onTap: () {
+-          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompanionPage(sections: true)));
+-          // Close once the page covers us, so "back" lands on the chat.
+-          Future<void>.delayed(AppMotion.slow, onClose);
+-        },
+-      ),
+       // The workspace switcher (once the host's workspace list has
+       // arrived) and the list's options, then the status filters. With no
+       // switcher the options sit beside the search bar instead of alone on an

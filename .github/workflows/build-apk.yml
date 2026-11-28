@@ -1,0 +1,266 @@
+name: Build APK custom
+
+# v7：缓存只留 assets/runtime + jniLibs + tawcroot（仓库配额 10GB 已用 7.9GB，整份 out 塞不下）
+# v6：发布用孤儿分支（日志/包不再带整份仓库，拉取快 10 倍）+ 缓存排除 debug 符号
+# v5：固定签名密钥（ci/ygtool.keystore），任何两次构建都能互相覆盖安装
+# v4：产物直接推到 apk-out 分支（拆 40MB 分片），公开仓库可直接下载，不经 artifact 登录
+# 一条流水线，两级速度：
+#   ① 先出「能马上装、马上看界面」的包（命中 runtime 缓存就直接 release，否则 debug）
+#   ② 需要时才补真正的 release 包（runtime 全套 + 签名包）
+# 任一失败都把日志发 dpaste 并推 ci-logs 分支，离线也能读。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  # v3：独立组名，不会排在旧运行后面；新推送取消旧推送（迭代时只跑最新代码）
+  group: apk-v7-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 关掉国内 aliyun maven 镜像：runner 在境外，走 google()/mavenCentral()/jitpack 更快
+  DSH_MAVEN_MIRRORS: "0"
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  NDK_VERSION: 28.2.13676358
+  GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Prepare log dir
+        run: mkdir -p /tmp/ci
+
+      - uses: actions/checkout@v4
+
+      # 以后改界面：把 patch 文件传到 patches/ 目录，这里自动应用，不用再动这个 workflow
+      - name: Apply repo patches
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          found=0
+          for p in patches/*.patch; do
+            echo "--- apply $p" | tee -a /tmp/ci/patch.log
+            git apply -v --whitespace=nowarn "$p" 2>&1 | tee -a /tmp/ci/patch.log || { echo "FAILED: $p"; exit 1; }
+            found=1
+          done
+          [ "$found" = 1 ] || echo "no patches/ in repo" | tee -a /tmp/ci/patch.log
+
+      - name: Fingerprint runner
+        run: |
+          set -o pipefail
+          {
+            echo "== runner =="; uname -a; nproc; free -m | head -2; df -h / | tail -1
+            echo "== java =="; java -version 2>&1 || true
+            echo "== android sdk =="; ls "$ANDROID_HOME" 2>/dev/null || true
+            echo "-- ndk --"; ls "$ANDROID_HOME/ndk" 2>/dev/null || true
+            echo "-- platforms --"; ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+            echo "-- build-tools --"; ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
+            echo "== python/node =="; python3 -V; node -v
+          } 2>&1 | tee /tmp/ci/env.log
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      # runtime/out 是 20-40 分钟的那步，缓存命中就整段跳过
+      - name: Restore runtime cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            runtime/out/arm64-v8a/assets/runtime
+            runtime/out/arm64-v8a/jniLibs
+            runtime/out-tawcroot
+          key: runtime-${{ hashFiles('runtime/**') }}-${{ hashFiles('tooling/check_runtime_bundle.py') }}
+          restore-keys: |
+            runtime-
+
+      - name: Restore gradle/pub cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .gradle-home
+            ~/.pub-cache
+          key: gradle-${{ hashFiles('app/android/**/*.gradle*', 'app/pubspec.lock', 'app/pubspec.yaml') }}
+          restore-keys: |
+            gradle-
+
+      - name: Android SDK preflight
+        run: |
+          set -o pipefail
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1)
+          echo "sdkmanager=$SDKMANAGER" | tee /tmp/ci/sdk.log
+          if [ -z "$SDKMANAGER" ]; then echo "no sdkmanager"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+
+          EXT=$(find "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main" -name 'FlutterExtension.*' -print -quit 2>/dev/null)
+          FNDK=$(grep -oE 'ndkVersion[^"]*"[0-9.]+"' "$EXT" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          CSDK=$(grep -oE 'compileSdkVersion[^0-9]*[0-9]+' "$EXT" 2>/dev/null | grep -oE '[0-9]+$' | head -1)
+          echo "flutter ndk=$FNDK compileSdk=$CSDK" | tee -a /tmp/ci/sdk.log
+          FNDK=${FNDK:-28.2.13676358}; CSDK=${CSDK:-36}
+
+          # tawcroot/build.py 只认 NDK 28.2.13676358；缺了 release 会 die，所以照装
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-$CSDK" "build-tools;$CSDK.0.0" \
+            "ndk;$NDK_VERSION" "ndk;$FNDK" "cmake;3.22.1" 2>&1 | tail -n 30 | tee -a /tmp/ci/sdk.log
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          grep -H "Pkg.Revision" "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties" 2>&1 | tee -a /tmp/ci/sdk.log
+          ls "$ANDROID_HOME/ndk" 2>&1 | tee -a /tmp/ci/sdk.log
+          flutter config --no-analytics --android-sdk "$ANDROID_HOME" --jdk-dir "$JAVA_HOME" >/dev/null 2>&1 || true
+          flutter precache --android 2>&1 | tail -n 3 | tee -a /tmp/ci/sdk.log
+
+      # 固定签名：否则每次 runner 重新生成 debug keystore，装第二次就报"签名不同"
+      - name: Signing key
+        run: |
+          if [ -f ci/ygtool.keystore ]; then
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$GITHUB_WORKSPACE/ci/ygtool.keystore" ygtool123 ygtool ygtool123 > app/android/key.properties
+            echo "signing: ci/ygtool.keystore"
+          else
+            echo "WARNING: no ci/ygtool.keystore; each run gets a throwaway debug key (signatures will differ)"
+          fi
+
+      - name: Gradle distribution -> official
+        run: |
+          set -o pipefail
+          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip#' \
+            app/android/gradle/wrapper/gradle-wrapper.properties
+          # ui-fast 阶段允许 --side 的 debug 包（自己的 .test 包名，与正式版共存）
+          sed -i 's/die "--side is for release builds"/echo "patched: --side allowed for debug"/' tooling/build-apk.sh
+          chmod +x tooling/*.sh runtime/*.sh 2>/dev/null || true
+          grep distributionUrl app/android/gradle/wrapper/gradle-wrapper.properties | tee /tmp/ci/gradle.log
+          flutter --version 2>&1 | tee -a /tmp/ci/gradle.log
+
+      # ① 快包：runtime 命中缓存 → 直接 release（含 UI 改动）；否则 debug（只验界面，~8 分钟）
+      - name: Fast APK
+        id: fast
+        run: |
+          set -o pipefail
+          if [ -f runtime/out/arm64-v8a/assets/runtime/manifest.json ]; then
+            echo "runtime 缓存命中 → 直接出 release 包"
+            echo "FAST_MODE=release" >> "$GITHUB_ENV"
+            tooling/build-apk.sh --no-companion --side 2>&1 | tee /tmp/ci/fast.log
+          else
+            echo "无 runtime 缓存 → 先出 debug 包（界面能看、引擎还起不来）"
+            echo "FAST_MODE=debug" >> "$GITHUB_ENV"
+            # 快路径不编 tawcroot（缺 NDK 时 build.py 快速失败，debug 允许继续）
+            export ANDROID_NDK_HOME=/nonexistent-ndk
+            tooling/build-apk.sh --debug --side 2>&1 | tee /tmp/ci/fast.log
+          fi
+          ls -la app/build/app/outputs/flutter-apk 2>&1 | tee -a /tmp/ci/fast.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dsh-go-apk-fast
+          path: app/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: warn
+
+      # ② 真包：只有 runtime 没缓存时才跑（首次约 35-40 分钟，之后全程跳过）
+      - name: Build runtime arm64-v8a
+        if: env.FAST_MODE == 'debug'
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y xz-utils rsync unzip zip curl
+          sed -i 's#^UBUNTU_MIRROR=.*#UBUNTU_MIRROR="${UBUNTU_MIRROR_OVERRIDE:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release}"#' runtime/build-runtime.sh
+          sed -i 's#^NODE_MIRROR=.*#NODE_MIRROR="${NODE_MIRROR_OVERRIDE:-https://npmmirror.com/mirrors/node}"#' runtime/build-runtime.sh
+          sed -i 's#^PBS_MIRROR=.*#PBS_MIRROR="${PBS_MIRROR_OVERRIDE:-https://registry.npmmirror.com/-/binary/python-build-standalone}"#' runtime/build-runtime.sh
+          ok=0
+          for attempt in 1 2; do
+            if [ "$attempt" = "2" ]; then
+              export UBUNTU_MIRROR_OVERRIDE="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+              export NODE_MIRROR_OVERRIDE="https://nodejs.org/dist"
+              export PBS_MIRROR_OVERRIDE="https://github.com/astral-sh/python-build-standalone/releases/download"
+            fi
+            if runtime/build-runtime.sh arm64-v8a 2>&1 | tee "/tmp/ci/rt$attempt.log"; then ok=1; break; fi
+          done
+          ls -la runtime/out runtime/out/arm64-v8a 2>&1 | tee -a /tmp/ci/rt2.log
+          [ "$ok" = "1" ] || { echo "runtime build failed"; exit 1; }
+
+      - name: Build release APK
+        if: env.FAST_MODE == 'debug'
+        run: |
+          set -o pipefail
+          tooling/build-apk.sh --no-companion --side 2>&1 | tee /tmp/ci/apk.log
+          ls -la app/build/app/outputs/flutter-apk 2>&1 | tee -a /tmp/ci/apk.log
+
+      - uses: actions/upload-artifact@v4
+        if: env.FAST_MODE == 'debug'
+        with:
+          name: dsh-go-apk
+          path: app/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: warn
+
+      - name: Publish logs
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          LOG="/tmp/ci/run-${{ github.run_id }}.log"
+          {
+            echo "run    = ${{ github.run_id }}"
+            echo "commit = ${{ github.sha }}"
+            echo "event  = ${{ github.event_name }}"
+            echo "fast   = ${FAST_MODE:-unknown}"
+            echo "job    = ${{ job.status }}"
+            for f in env patch sdk gradle fast rt1 rt2 apk; do
+              if [ -f "/tmp/ci/$f.log" ]; then
+                echo; echo "===== $f.log (tail) ====="; tail -c 60000 "/tmp/ci/$f.log"
+              fi
+            done
+          } > "$LOG" 2>&1
+          echo "log bytes: $(wc -c < "$LOG")"
+          url=$(curl -s -m 90 -F "content=<$LOG" -F "format=text" -F "expires=604800" https://dpaste.org/api/ | tr -d '"' | head -n1 || true)
+          echo "LOG_URL=$url"
+          echo "- dpaste: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "- raw: https://raw.githubusercontent.com/${{ github.repository }}/ci-logs/ci-logs/run-${{ github.run_id }}.log" >> "$GITHUB_STEP_SUMMARY"
+          # 孤儿分支：提交里只有日志，不带整份仓库
+          git config user.name "ci"; git config user.email "ci@localhost"
+          git checkout -q --orphan ci-logs-tmp 2>/dev/null || git checkout -q -B ci-logs-tmp
+          git rm -rq --cached . >/dev/null 2>&1 || true
+          rm -rf ci-logs; mkdir -p ci-logs
+          cp "$LOG" "ci-logs/run-${{ github.run_id }}.log"
+          git add -f ci-logs
+          git commit -q -m "ci log run ${{ github.run_id }}" || true
+          git push -f origin HEAD:ci-logs 2>&1 | tail -n 3 || echo "push ci-logs failed"
+
+      # APK 推到 apk-out 分支：公开仓库，raw 直接下，不用 artifact 登录；>40MB 拆片
+      - name: Publish APK to branch
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          apks=(app/build/app/outputs/flutter-apk/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then echo "no apk to publish"; exit 0; fi
+          git config user.name "ci"; git config user.email "ci@localhost"
+          git checkout -q --orphan apk-out-tmp 2>/dev/null || git checkout -q -B apk-out-tmp
+          git rm -rq --cached . >/dev/null 2>&1 || true
+          rm -rf apk-out; mkdir -p apk-out
+          for f in "${apks[@]}"; do
+            n=$(basename "$f")
+            if [ "$(stat -c %s "$f")" -gt 41943040 ]; then
+              split -b 40m -d -a 2 "$f" "apk-out/$n.part"
+            else
+              cp "$f" "apk-out/$n"
+            fi
+            echo "$n $(stat -c %s "$f") bytes" > "apk-out/manifest-$n.txt"
+          done
+          ls -la apk-out | head -20
+          git add -f apk-out
+          git commit -q -m "apk run ${{ github.run_id }} (${FAST_MODE:-unknown})" || true
+          git push -f origin HEAD:apk-out 2>&1 | tail -n 3 || echo "push apk-out failed"

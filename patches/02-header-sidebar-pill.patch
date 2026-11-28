@@ -1,0 +1,46 @@
+diff --git a/app/lib/ui/chat/chat_header.dart b/app/lib/ui/chat/chat_header.dart
+index 932c1c9..cd793d7 100644
+--- a/app/lib/ui/chat/chat_header.dart
++++ b/app/lib/ui/chat/chat_header.dart
+@@ -180,18 +180,30 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
+                   HeaderLeadSlot(
+                     menu: !(chrome?.showsMenuKey ?? true)
+                         ? const SizedBox.shrink()
+-                        : SizedBox.square(
++                        : GlassSurface(
+                             key: const ValueKey('chat-menu'),
+-                            dimension: 44,
+-                            child: GlassSurface(
+-                              tier: GlassTier.chrome,
+-                              style: headerButtonStyle,
+-                              circle: true,
+-                              grouped: true,
+-                              onTap: widget.onOpenDrawer,
+-                              child: Tooltip(
+-                                message: chrome?.menuTooltip ?? l10n.chatChats,
+-                                child: Center(child: Icon(AppIcons.menu, size: 22, color: colors.onSurface)),
++                            tier: GlassTier.chrome,
++                            style: headerButtonStyle,
++                            stadium: true,
++                            grouped: true,
++                            onTap: widget.onOpenDrawer,
++                            child: Tooltip(
++                              message: chrome?.menuTooltip ?? l10n.chatChats,
++                              // 侧栏键带字:图标 +「侧栏」,与右侧的药丸同一套描边。
++                              child: ConstrainedBox(
++                                constraints: BoxConstraints(minHeight: pillHeight),
++                                child: Padding(
++                                  padding: const EdgeInsets.symmetric(horizontal: 12),
++                                  child: Row(
++                                    mainAxisSize: MainAxisSize.min,
++                                    crossAxisAlignment: CrossAxisAlignment.center,
++                                    children: [
++                                      Icon(AppIcons.menu, size: 20, color: colors.onSurface),
++                                      const SizedBox(width: 6),
++                                      Text('侧栏', style: theme.textTheme.labelMedium?.copyWith(fontSize: 13)),
++                                    ],
++                                  ),
++                                ),
+                               ),
+                             ),
+                           ),

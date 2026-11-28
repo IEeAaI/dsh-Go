@@ -1,0 +1,100 @@
+diff --git a/app/lib/ui/chat/chat_header.dart b/app/lib/ui/chat/chat_header.dart
+index c634b92..44b26fb 100644
+--- a/app/lib/ui/chat/chat_header.dart
++++ b/app/lib/ui/chat/chat_header.dart
+@@ -60,6 +60,7 @@ class ChatHeader extends ConsumerStatefulWidget {
+     this.onTitleTap,
+     this.onNewChat,
+     this.onCall,
++    this.onWorkspace,
+     this.scrolledUnder,
+   });
+ 
+@@ -83,6 +84,9 @@ class ChatHeader extends ConsumerStatefulWidget {
+   /// 「语音通话」 with this conversation; the key sits before 新对话's.
+   final VoidCallback? onCall;
+ 
++  /// 顶栏「工作」药丸:打开工作区切换(工作区内新建 / 切目录)。
++  final VoidCallback? onWorkspace;
++
+   /// Whether content has scrolled under the bar, 0..1. Drives the top fade:
+   /// at rest the page is one clean surface, the fade only appears once there is
+   /// something to fade (same as every secondary page, see `AppPage`). Null
+@@ -290,6 +294,36 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
+                       ),
+                     ),
+                   ),
++                  if (widget.onWorkspace != null)
++                    Padding(
++                      padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
++                      child: GlassSurface(
++                        key: const ValueKey('chat-workspace'),
++                        tier: GlassTier.chrome,
++                        style: headerButtonStyle,
++                        stadium: true,
++                        grouped: true,
++                        onTap: widget.onWorkspace,
++                        child: Tooltip(
++                          message: '工作区',
++                          child: ConstrainedBox(
++                            constraints: BoxConstraints(minHeight: pillHeight),
++                            child: Padding(
++                              padding: const EdgeInsets.symmetric(horizontal: 12),
++                              child: Row(
++                                mainAxisSize: MainAxisSize.min,
++                                crossAxisAlignment: CrossAxisAlignment.center,
++                                children: [
++                                  Icon(AppIcons.dropdown, size: 16, color: colors.onSurface),
++                                  const SizedBox(width: 4),
++                                  Text('工作', style: theme.textTheme.labelMedium?.copyWith(fontSize: 13)),
++                                ],
++                              ),
++                            ),
++                          ),
++                        ),
++                      ),
++                    ),
+                   // The agents capsule, then the model chip (a subagent
+                   // conversation has no model chip). Flexible: the chip
+                   // takes the width this row gives it.
+@@ -335,13 +369,19 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
+                                   dimension: 44,
+                                   child: GlassSurface(
+                                     tier: GlassTier.chrome,
+-                                    style: headerButtonStyle,
++                                    // 实心 ＋:设计稿里顶栏只有它一个主按钮。
++                                    style: GlassStyle(
++                                      fill: colors.primary,
++                                      fallbackFill: colors.primary,
++                                      hairline: Colors.transparent,
++                                      rim: Colors.transparent,
++                                    ),
+                                     circle: true,
+                                     grouped: true,
+                                     onTap: widget.onNewChat,
+                                     child: Tooltip(
+                                       message: l10n.commonNewChat,
+-                                      child: Center(child: Icon(AppIcons.newChat, size: 22, color: colors.onSurface)),
++                                      child: Center(child: Icon(AppIcons.add, size: 22, color: colors.onPrimary)),
+                                     ),
+                                   ),
+                                 ),
+diff --git a/app/lib/ui/chat/chat_screen.dart b/app/lib/ui/chat/chat_screen.dart
+index 396accc..4267cb5 100644
+--- a/app/lib/ui/chat/chat_screen.dart
++++ b/app/lib/ui/chat/chat_screen.dart
+@@ -2002,6 +2002,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+                                 ref.read(currentSessionProvider.notifier).select(null);
+                               },
+                         onCall: isChild ? null : _callFromHeader,
++                        // 顶栏「工作」药丸:打开工作区切换(设计稿 ☰/标题/工作/☎/＋)。
++                        onWorkspace: isChild
++                            ? null
++                            : () => showWorkspaceSheet(
++                                context,
++                                onManage: () => Navigator.of(context)
++                                    .push(MaterialPageRoute<void>(builder: (_) => const WorkspacesPage())),
++                              ),
+                         // The title pill opens the whole session's details (on a
+                         // wide window it folds and unfolds the panel beside us).
+                         onTitleTap: sessionId == null
