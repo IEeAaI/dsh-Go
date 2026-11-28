@@ -1,0 +1,80 @@
+diff --git a/app/lib/ui/chat/chat_header.dart b/app/lib/ui/chat/chat_header.dart
+index 44b26fb..addace0 100644
+--- a/app/lib/ui/chat/chat_header.dart
++++ b/app/lib/ui/chat/chat_header.dart
+@@ -294,36 +294,6 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
+                       ),
+                     ),
+                   ),
+-                  if (widget.onWorkspace != null)
+-                    Padding(
+-                      padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
+-                      child: GlassSurface(
+-                        key: const ValueKey('chat-workspace'),
+-                        tier: GlassTier.chrome,
+-                        style: headerButtonStyle,
+-                        stadium: true,
+-                        grouped: true,
+-                        onTap: widget.onWorkspace,
+-                        child: Tooltip(
+-                          message: '工作区',
+-                          child: ConstrainedBox(
+-                            constraints: BoxConstraints(minHeight: pillHeight),
+-                            child: Padding(
+-                              padding: const EdgeInsets.symmetric(horizontal: 12),
+-                              child: Row(
+-                                mainAxisSize: MainAxisSize.min,
+-                                crossAxisAlignment: CrossAxisAlignment.center,
+-                                children: [
+-                                  Icon(AppIcons.dropdown, size: 16, color: colors.onSurface),
+-                                  const SizedBox(width: 4),
+-                                  Text('工作', style: theme.textTheme.labelMedium?.copyWith(fontSize: 13)),
+-                                ],
+-                              ),
+-                            ),
+-                          ),
+-                        ),
+-                      ),
+-                    ),
+                   // The agents capsule, then the model chip (a subagent
+                   // conversation has no model chip). Flexible: the chip
+                   // takes the width this row gives it.
+@@ -339,6 +309,38 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
+                   Row(
+                     mainAxisSize: MainAxisSize.min,
+                     children: [
++                      // 「工作」药丸:工作表里它是标题右边那颗,窄屏放不下
++                      // 就让给右侧这一排(工作 / ☎ / ＋)。
++                      if (widget.onWorkspace != null)
++                        Padding(
++                          padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
++                          child: GlassSurface(
++                            key: const ValueKey('chat-workspace'),
++                            tier: GlassTier.chrome,
++                            style: headerButtonStyle,
++                            stadium: true,
++                            grouped: true,
++                            onTap: widget.onWorkspace,
++                            child: Tooltip(
++                              message: '工作区',
++                              child: ConstrainedBox(
++                                constraints: BoxConstraints(minHeight: pillHeight),
++                                child: Padding(
++                                  padding: const EdgeInsets.symmetric(horizontal: 12),
++                                  child: Row(
++                                    mainAxisSize: MainAxisSize.min,
++                                    crossAxisAlignment: CrossAxisAlignment.center,
++                                    children: [
++                                      Icon(AppIcons.dropdown, size: 16, color: colors.onSurface),
++                                      const SizedBox(width: 4),
++                                      Text('工作', style: theme.textTheme.labelMedium?.copyWith(fontSize: 13)),
++                                    ],
++                                  ),
++                                ),
++                              ),
++                            ),
++                          ),
++                        ),
+                       if (widget.onCall case final onCall?)
+                         Padding(
+                           padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
